@@ -1,164 +1,265 @@
-# 落地模式（GitHub Actions）
+# Implementation Patterns (GitHub Actions)
 
-下面的片段是骨架。第三方 Action 在落地时要换成 commit SHA 并加上版本注释（`uses: actions/checkout@<sha> # v5`），这里为了易读只写了大版本号。
+All snippets are skeletons. In real workflows, **pin every third-party Action to a 40-char commit SHA with a version comment** (`uses: actions/checkout@<40-char-sha> # v7.0.1`), set top-level `permissions: contents: read`, and add `timeout-minutes` to every job.
 
-## 汇总门禁
+## 1. Summary Gate (`CI OK`) & Hierarchical Domain Gates
 
-分支保护里只设这一个必选检查。以后新增 job 时，同时加进 `needs` 和下面的判定表达式。
+Branch protection requires only the single top-level gate job.
 
 ```yaml
+  # Tier 1 / Tier 2: direct summary gate
   ci-ok:
     name: CI OK
     if: always()
     needs: [changes, lint, test, build]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - env:
+      - name: Check required jobs
+        env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          # 只有被改动检测主动跳过的 job 可以是 skipped；其余必须 success
+          echo "$NEEDS" | jq -r 'to_entries[] | "- **\(.key)**: \(.value.result)"' >> "$GITHUB_STEP_SUMMARY"
+          # Only intentionally conditional jobs may be skipped; all others must succeed
           echo "$NEEDS" | jq -e '
-            .changes.result == "success" and .lint.result == "success" and .test.result == "success"
-            and (.build.result == "success" or .build.result == "skipped")' >/dev/null
+            .changes.result == "success"
+            and .lint.result == "success"
+            and .test.result == "success"
+            and (.build.result == "success" or .build.result == "skipped")
+          ' >/dev/null
 ```
 
-## 改动检测（job 级，避开 S7）
+For **Tier 3** repos (`> 6` leaf jobs or multiple dynamic matrices), aggregate each domain (`frontend-gate`, `backend-gate`) with the same `if: always()` + `jq` pattern, then point `ci-gate` (`needs: [changes, frontend-gate, backend-gate, images]`) as the single required status check.
+
+## 2. Job-Level Change Detection (`Detect Changes`, S7-Safe)
+
+Never use workflow-level `on.pull_request.paths` on a required-check workflow.
 
 ```yaml
   changes:
+    name: Detect Changes
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
-      code: ${{ steps.d.outputs.code }}
+      backend: ${{ steps.diff.outputs.backend }}
+      frontend: ${{ steps.diff.outputs.frontend }}
     steps:
       - if: github.event_name == 'pull_request'
-        uses: actions/checkout@v5
+        uses: actions/checkout@<sha> # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
-      - id: d
+      - id: diff
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          # 非 PR 事件一律全量
-          if [ "$EVENT" != pull_request ]; then echo code=true >> "$GITHUB_OUTPUT"; exit 0; fi
-          if git diff --name-only "$BASE...$HEAD" | grep -qvE '^(docs/|.*\.md$)'; then
-            echo code=true >> "$GITHUB_OUTPUT"; else echo code=false >> "$GITHUB_OUTPUT"; fi
-  build:
-    needs: [changes]
-    if: needs.changes.outputs.code == 'true'
+          # Non-PR events (push to main, merge_group, workflow_dispatch) run everything
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+            echo "frontend=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only "$BASE...$HEAD")
+          echo "$files" | grep -qE '^(api/|go\.mod|\.github/)' && b=true || b=false
+          echo "$files" | grep -qE '^(web/|package\.json|\.github/)' && f=true || f=false
+          echo "backend=$b" >> "$GITHUB_OUTPUT"
+          echo "frontend=$f" >> "$GITHUB_OUTPUT"
 ```
 
-## 并发设置
+## 3. Dynamic Test Planner, Empty-Matrix Guard & Timing Loop (Tier 3)
 
 ```yaml
-# CI：PR 上新的推送取消旧运行；main 上的运行不取消
+  plan-web-tests:
+    name: Plan Web tests
+    needs: [changes]
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      has_unit: ${{ steps.plan.outputs.has_unit }}
+      unit_matrix: ${{ steps.plan.outputs.unit_matrix }}
+    steps:
+      - uses: actions/checkout@<sha> # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      # Restore cached historical timings, slice changed tests, LPT-pack into shards
+      - id: plan
+        run: node scripts/ci/plan-tests.mjs >> "$GITHUB_OUTPUT"
+
+  web-unit:
+    name: web-unit (${{ matrix.shard }})
+    needs: [plan-web-tests]
+    if: needs.plan-web-tests.outputs.has_unit == 'true'   # Prevents empty-matrix crash
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan-web-tests.outputs.unit_matrix) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - run: echo "Run shard ${{ matrix.shard }} and upload timing artifact"
+
+  record-timings:
+    name: Record test timings
+    needs: [web-unit]
+    if: always() && github.ref == 'refs/heads/main' && needs.web-unit.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "Merge timing artifacts and refresh cache for future LPT planning"
+```
+
+## 4. Dynamic Runner Selection with Fork Isolation (`Pick runner`)
+
+```yaml
+  pick-runner:
+    name: Pick runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          if [ "$EVENT" = "pull_request" ] && [ "$HEAD_REPO" != "$BASE_REPO" ]; then
+            echo 'runner=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+            echo "Runner: ubuntu-latest (fork PR isolation)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Probe self-hosted availability (or fall back to ubuntu-latest on timeout/offline)
+          echo 'runner=["self-hosted","linux","x64"]' >> "$GITHUB_OUTPUT"
+```
+
+Downstream jobs consume `runs-on: ${{ fromJSON(needs.pick-runner.outputs.runner) }}`.
+
+## 5. Concurrency & Merge Queue
+
+```yaml
+# CI: cancel superseded PR runs; never cancel main or merge_group
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# 发版：按版本号分组，永不取消（S8、S13）
+# Release: group per version/ref, never cancel (S8, S13)
 concurrency:
-  group: release-${{ inputs.tag }}
+  group: release-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 ```
 
-## 工具版本单一来源
+When enabling GitHub Merge Queue, add `merge_group:` under `on:` in the CI workflow and ensure `Detect Changes` treats `merge_group` as a full run.
 
-```makefile
-GOLANGCI_LINT_VERSION := v2.x.y
-ci-env:   ## CI 用 `make -s ci-env >> "$GITHUB_ENV"` 读取
-	@echo "GOLANGCI_LINT_VERSION=$(GOLANGCI_LINT_VERSION)"
-```
+## 6. Single-Source Tooling & Composite Actions
 
-如果多个 workflow 都要做「装语言、读版本、配缓存」，就抽成一个 composite action（`.github/actions/setup/action.yml`）。整个 job 都要复用时（比如发版），用可复用工作流（`on: workflow_call`）。
+- Language version: read from `.nvmrc` (`node-version-file: .nvmrc`), `go.mod` (`go-version-file: go.mod`), or `pyproject.toml`.
+- Tool versions & build commands: define once in `Makefile` / `.tool-versions` / `mise.toml`; expose `make -s ci-env >> "$GITHUB_ENV"` so local and CI never drift.
+- Repeated setup across `>= 3` jobs: extract `.github/actions/setup/action.yml` (composite action). Repeated full jobs across workflows: extract `.github/workflows/_reusable-*.yml` (`on: workflow_call`).
 
-## 合并队列支持
+## 7. Release Please: Pre-Major SemVer + Bot PR CI Dispatch (S11)
 
-```yaml
-on:
-  pull_request:
-  merge_group:      # 开启合并队列后，必选检查要在 merge_group 事件上也能上报结果
-```
-
-改动检测在 `merge_group` 事件里要按「非 PR 事件一律全量」处理。
-
-## release-please：SemVer，1.0 之前降一级（D2a）
+`release-please-config.json` (1.0 pre-major downgrade; set `"draft": true` + `"force-tag-creation": true` when uploading/verifying build artifacts):
 
 ```json
 {
-  "release-type": "go",
+  "release-type": "simple",
   "versioning": "default",
   "bump-minor-pre-major": true,
   "bump-patch-for-minor-pre-major": true,
-  "draft": true,
-  "force-tag-creation": true,
+  "include-component-in-tag": false,
+  "include-v-in-tag": true,
   "packages": { ".": {} }
 }
 ```
 
-`draft: true` 加 `force-tag-creation: true` 的效果是：先建 tag 和草稿 Release，产物上传、验收通过后，再由发版 workflow 公开。
-
-## 为机器人开的发版 PR 派发 CI（S11）
+Dispatch CI on bot-created/updated release PRs (requires job `permissions: { contents: write, pull-requests: write, actions: write }` and `on: workflow_dispatch` in `ci.yml`):
 
 ```yaml
       - id: release
-        uses: googleapis/release-please-action@v5
+        uses: googleapis/release-please-action@<sha> # v5.0.2
       - if: steps.release.outputs.prs_created == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_JSON: ${{ steps.release.outputs.pr }}
-        run: gh workflow run ci.yml --ref "$(jq -r .headBranchName <<<"$PR_JSON")" -R "$GITHUB_REPOSITORY"
+        run: |
+          branch="$(jq -r '.headBranchName // empty' <<<"$PR_JSON")"
+          if [ -n "$branch" ]; then
+            gh workflow run ci.yml --ref "$branch" -R "$GITHUB_REPOSITORY"
+          fi
 ```
 
-这需要 `permissions: actions: write`，CI 那边还要声明 `on: workflow_dispatch`。
+## 8. Tag-Based Release (Draft → Verify → Publish) & Local Registry Dry-Run
 
-## 从 tag 发版：先草稿，验收后公开（S1、S9、S10）
+For repos shipping binaries or container images:
 
 ```yaml
 on:
-  workflow_call:   { inputs: { tag: { type: string, required: true } } }
-  workflow_dispatch: { inputs: { tag: { type: string, required: true } } }   # 手动重跑入口
+  workflow_call: { inputs: { tag: { type: string, required: true } } }
+  workflow_dispatch: { inputs: { tag: { type: string, required: true } } }
 jobs:
   release:
-    environment: release        # 用 Environment 限制只有 main 能用发版凭据
+    environment: release
+    timeout-minutes: 30
     permissions: { contents: write, packages: write, id-token: write }
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@<sha> # v7.0.1
         with: { ref: "refs/tags/${{ inputs.tag }}", fetch-depth: 0, persist-credentials: false }
-      - name: 只允许重建草稿
+      - name: Refuse to overwrite published release
         env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ inputs.tag }}" }
         run: |
           git merge-base --is-ancestor "$TAG" origin/main
           for i in 1 2 3 4 5; do d=$(gh release view "$TAG" --json isDraft --jq .isDraft) && break; sleep 3; done
-          [ "$d" = true ]           # 已公开的版本拒绝重建
-      # ……构建、签名、推送（与演练调用同一个命令）……
-      # ……下载产物、验签、核对 checksum、确认各镜像标签指向同一个 digest、按平台跑冒烟测试……
+          [ "$d" = "true" ]
+      # Build, sign by digest, upload (same command as PR dry-run), download & verify, smoke-test
       - run: gh release edit "$TAG" --draft=false --latest
         env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ inputs.tag }}" }
 ```
 
-## 演练推送到本地镜像仓库（D9b-b）
+For multi-arch image PR dry-runs (`S9`), attach a `registry:2` service container on port `5000` with Buildx `driver-opts: network=host`, push to `localhost:5000/<name>`, and verify multi-arch manifests by digest.
 
-```yaml
-  release-dryrun:
-    services:
-      registry: { image: "registry:2", ports: ["5000:5000"] }
-    steps:
-      - uses: docker/setup-buildx-action@v3
-        with: { driver-opts: network=host }   # buildx 容器要能访问 localhost:5000
-      # 把镜像名改成 localhost:5000/<name>，执行推送，再用 imagetools inspect 按 digest 验证、按平台运行
-```
-
-## 定时任务失败时自动建议题（D17c）
+## 9. Deduplicated Auto-Issue for Scheduled Failures (S16)
 
 ```yaml
       - if: failure() && github.event_name == 'schedule'
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          title="定时任务失败：${GITHUB_WORKFLOW}"
+          title="Scheduled workflow failed: ${GITHUB_WORKFLOW}"
           gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number' | grep -q . ||
             gh issue create --title "$title" --body "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 ```
 
-这需要 job 级的 `permissions: issues: write`。
+*(Requires job-level `permissions: issues: write`.)*
+
+## Final Workflow DAG Display
+
+Always render the resulting pipeline topology left-to-right (mirroring GitHub Actions' graph view) in both Step 3 proposals (**Before → After** for existing repos) and Step 5 deliveries. Include workflow filename, `on` triggers, parallel jobs, conditional skips, dynamic matrices, and gate(s). Provide Mermaid `flowchart LR` (and/or compact ASCII when the user is in a plain-text terminal):
+
+```mermaid
+flowchart LR
+  subgraph ci["ci.yml (on: pull_request, push: main)"]
+    pick["Pick runner"] --> changes["Detect Changes"]
+    changes --> plan["Plan Web tests (cond)"]
+    changes --> bimg["Backend image (cond)"]
+    changes --> be["Backend lint / build / tests"]
+    changes --> fe["Web lint / typecheck / build"]
+    plan --> m1["Matrix: web-unit (N)"]
+    plan --> m2["Matrix: web-package (N)"]
+    m1 --> fe_gate["Frontend Gate"]
+    m2 --> fe_gate
+    fe --> fe_gate
+    be --> be_gate["Backend Gate"]
+    fe_gate --> gate["CI Gate"]
+    be_gate --> gate
+    bimg --> gate
+    gate --> evidence["Release evidence"]
+    evidence --> notify["Notify CI failure"]
+  end
+```
+
+Compact ASCII fallback for terminal-only views:
+
+```text
+ci.yml [on: pull_request, push: main, workflow_dispatch]
+  Validate Skills (Node .nvmrc) ──▶ CI OK [required]
+```

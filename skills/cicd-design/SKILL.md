@@ -1,84 +1,90 @@
 ---
 name: cicd-design
-description: CI/CD 流水线的设计、体检与改造。Use when the user wants to set up or review CI/CD, branch protection, merge strategy, release/versioning automation (release-please, semantic-release, goreleaser), or asks why CI reruns, why a release failed after CI passed, or how concurrent merges and releases interact.
+description: Design, audit, optimize, and refactor CI/CD pipelines (GitHub Actions, branch protection, merge strategy, release automation, security auditing, critical-path performance tuning, test sharding, and workflow reuse). Use when setting up CI/CD from scratch, auditing an existing pipeline for security or logic flaws, speeding up slow or flaky CI, refactoring duplicated workflows, or debugging why CI reruns or releases fail.
 ---
 
-# CI/CD 设计
+# CI/CD Design & Engineering
 
-按**摸底 → 场景体检 → 决策 → 实施 → 验证**五步走。用户常用口语描述场景，先用 [GLOSSARY.md](references/GLOSSARY.md) 把口语对上标准术语，再回答或提问，回复里同时给出两种说法。
+Follow a 5-stage loop: **Route & Discover → Diagnose → Propose & Confirm (1 Round) → Implement → Verify & Visualize**.
 
-## 1. 摸底
+Operating principles:
+- **Right-size by tier**: Match pipeline complexity to measured repository bottlenecks (Tier 1 / 2 / 3). Never over-engineer a 10-second repo, and never ship a toy flat pipeline for a 15-minute monorepo.
+- **Proposal-first, exception-only Q&A**: Never interrogate the user with 8–10 sequential questions. Gather evidence first, propose a complete blueprint with standard engineering defaults already enabled, and ask **at most 1–3 high-leverage preference forks** in a single round.
+- **Language & terminology**: Reply in the user's language. Map colloquial phrases to standard CI/CD terms using [GLOSSARY.md](references/GLOSSARY.md) and include both when clarifying trade-offs.
 
-只读收集现状，不改任何东西。GitHub 项目的常用命令：
+## 0. Route Intent
+
+Classify the request into one or more modes (discovery runs once regardless):
+
+| Mode | Trigger | Primary Focus |
+| :--- | :--- | :--- |
+| **Design** | No CI/CD yet, or adding release/deploy from scratch | Tier selection, workflow DAG, branch protection, release automation |
+| **Audit** | Existing CI/CD; find vulnerabilities, logic bugs, or release gaps | P0/P1/P2 report covering Security (`V1–V8`), Merge/Release (`S1–S16`), and Hygiene (`E1–E6`) |
+| **Optimize** | Slow, expensive, or flaky CI | Real job/step timing profile, critical-path analysis, parallelism, caching, diff slicing & sharding |
+| **Refactor** | Copy-pasted YAML, mega-scripts, unmaintainable workflows | Composite actions, reusable workflows, local 1:1 entrypoints, hierarchical gates, step summaries |
+
+## 1. Read-Only Discovery & Timing Profile
+
+Collect facts without modifying anything. Standard GitHub commands:
 
 ```bash
-ls .github/workflows .github/actions 2>/dev/null; cat .github/dependabot.yml renovate.json 2>/dev/null
-ls release-please-config.json .releaserc* .goreleaser.y*ml Makefile Taskfile.yml 2>/dev/null
-gh api repos/{owner}/{repo} --jq '{squash:.allow_squash_merge,merge:.allow_merge_commit,rebase:.allow_rebase_merge,auto_merge:.allow_auto_merge}'
+ls -la .github/workflows .github/actions 2>/dev/null; cat .github/dependabot.yml renovate.json 2>/dev/null
+ls -la release-please-config.json .releaserc* .goreleaser.y*ml Makefile Taskfile.yml .nvmrc .tool-versions mise.toml 2>/dev/null
+gh api repos/{owner}/{repo} --jq '{visibility,default_branch,squash:.allow_squash_merge,merge:.allow_merge_commit,rebase:.allow_rebase_merge,auto_merge:.allow_auto_merge,delete_branch_on_merge,security:.security_and_analysis}'
 gh api repos/{owner}/{repo}/rulesets --jq '.[].id' | xargs -I{} gh api repos/{owner}/{repo}/rulesets/{}
-gh api repos/{owner}/{repo}/branches/main/protection 2>/dev/null   # 旧式分支保护
-gh run list --limit 30                                             # 时长与失败记录
-git log --merges --oneline | head                                  # 实际使用的合并方式
+gh api repos/{owner}/{repo}/branches/main/protection 2>/dev/null
+gh run list --limit 20
+git log --merges --oneline | head -n 10
 ```
 
-**完成标准**：下表每一行都有值，或者写明「无」，并附上证据（文件路径或命令输出）：
+When existing runs exist (especially in **Optimize / Audit**), pull step-level durations from the latest completed run(s) to compute the real critical path:
 
-| 项 | 示例 |
-|---|---|
-| 项目形态 | 库 / CLI 或镜像分发 / 自部署服务 / monorepo |
-| 产物与去向 | 二进制、镜像推 ghcr、npm 包、部署到 k8s… |
-| 发版工具与版本策略 | release-please `always-bump-patch` |
-| 实际合并方式 | merge commit（看 `git log --merges`，不只看仓库设置） |
-| 必选检查 / strict / 绕过者 / 自动合并 | `CI OK` / 关 / 管理员 always / 关 |
-| PR CI 时长、发版时长 | 约 1.5 min / 约 3 min |
-| 近期失败 | 发版第一次失败、CI 抖动… |
-
-## 2. 场景体检
-
-逐条对照 [SCENARIOS.md](references/SCENARIOS.md) 里的**每一个**场景，给出结论：**已覆盖 / 有风险 / 不适用**。
-
-**完成标准**：每个场景都有结论和一条证据（配置行、API 字段或运行记录）。不得写「应该没问题」这类没有证据的结论。
-
-## 3. 决策
-
-[DECISIONS.md](references/DECISIONS.md) 列出了全部决策点和选项。对第 2 步里「有风险」的场景，以及该项目形态需要的决策点，**一次问一题**。有提问工具（如 `ask_question`）就用它，没有就按下面的格式写在回复里：
-
-```
-**D4 合并前要把 main 保证到什么程度？**
-现状：必选检查 `CI OK`，未开 strict，所以合并时 PR 可能落后于 main。
-a（推荐）开启 strict（要求分支与 main 同步）：适合每天合并几次的仓库；代价是 main 每次前进后，其他 PR 都要更新分支并重跑 CI。
-b 合并队列（merge queue）：适合高频合并；代价是需要平台支持，CI 还要监听 merge_group 事件。
-c 保持现状，靠合并后的 CI 兜底：适合个人仓库；代价是问题在合并后才暴露。
-other：自己描述
+```bash
+gh run view <run-id> --json jobs --jq '.jobs[] | {name,conclusion,startedAt,completedAt,steps:[.steps[]|{name,conclusion,startedAt,completedAt}]}'
 ```
 
-规则：
-- 推荐项放在第一位并标「推荐」，结合第 1 步的现状说明理由，不能只照抄通用建议。
-- 第 1 步已经能回答的、或者该项目形态不涉及的决策点，不问。
-- 用户选 other 时，复述一遍你的理解，确认后再记录。
+**Completion standard**: Produce a baseline table with concrete evidence (file paths, API fields, or timing numbers) covering: Project shape, Artifacts & destination, Release & versioning, Actual merge method, Required checks / strict / bypass / auto-merge, PR & release wall-clock duration + longest job, Recent failures / flakiness, and assigned **Complexity Tier (Tier 1 / 2 / 3)** per [ARCHITECTURE.md](references/ARCHITECTURE.md).
 
-**完成标准**：生成一张决策记录表（决策点 → 选项 → 理由）。每个「有风险」场景要么对应一项决策，要么由用户明确接受这个风险。
+## 2. Evidence-Backed Diagnosis
 
-## 4. 实施
+Evaluate against [AUDIT.md](references/AUDIT.md):
+- **Security & Supply Chain (`V1–V8`)**, **Merge/Concurrency/Release Logic (`S1–S16`)**, and **Efficiency & Engineering (`E1–E6`)**.
+- Rank concrete findings as **P0 (security/data-loss/broken gate)**, **P1 (release/race risk or major bottleneck)**, or **P2 (maintainability/hygiene)**, each backed by exact file/line, API output, or timing evidence. Never write unsupported claims like "looks fine".
+- In **Optimize** mode, include a **Critical Path Breakdown** listing the top 2–3 wall-clock bottlenecks and the estimated time saved per optimization.
+- Summarize non-applicable checks in one line unless the user requests a full row-by-row matrix.
 
-按 [PATTERNS.md](references/PATTERNS.md) 落地。下面几条是不变量，违反任何一条都要先向用户说明：
+## 3. Proposal-First Blueprint & 1-Round Confirmation
 
-- **汇总门禁**：分支保护只要求一个汇总任务（如 `CI OK`），它必须 `if: always()`，并逐项判定 `needs` 的结果。被跳过的任务不得算作失败，也不得让必选检查一直卡在等待状态。
-- **单一来源**：工具版本只在一处定义（Makefile、`.tool-versions` 或 `mise.toml`），CI 和本地都从那里读取。语言版本从清单文件（`go.mod`、`.nvmrc`、`pyproject.toml`）推导。
-- **不可变构建来源**：发版从 tag 或 commit SHA 检出，不从分支名检出。按 digest 签名，不按 tag 签名。已公开的产物永不覆盖。
-- **先草稿、验收后公开**：发版先产出草稿或候选，下载回来验签、做冒烟测试，全部通过后再公开。失败时可以对同一个版本幂等重跑。
-- **最小权限**：顶层写 `permissions: contents: read`，各 job 按需提升。第三方 Action 按 commit SHA 固定，并在注释里写上版本号。
-- **演练等价**：PR 阶段的发版演练和正式发版调用同一个命令或脚本，只差签名和推送开关（见 SCENARIOS 里的「CI 绿、发版红」）。
+Before editing any file or repository setting, present **one consolidated proposal**:
 
-提交时遵守目标仓库自己的提交规范（`AGENTS.md`、`CONTRIBUTING.md`）。只改 CI 的提交用不会触发发版的类型（常见为 `ci`）。
+1. **Tier & Diagnosis Summary**: Why this Tier fits, plus prioritized P0/P1 findings or critical-path gains.
+2. **Target Workflow DAG**: Left-to-right topology showing triggers, parallel branches, conditional skips, matrices, and summary gate(s). For existing pipelines, show **Before → After**.
+3. **Auto-Applied Standard Baseline**: List the industry-consensus defaults from [DECISIONS.md](references/DECISIONS.md) §Baseline that will be applied automatically unless the user objects (e.g., least-privilege permissions, SHA-pinned Actions, `timeout-minutes`, PR `concurrency` cancel-in-progress, single-source runtime/tool versions, summary gate, secret scanning + push protection, Dependabot with cooldown & `ci` prefix).
+4. **High-Leverage Decisions (max 1–3 items in 1 round)**: Ask ONLY the open forks from [DECISIONS.md](references/DECISIONS.md) §Key Forks that depend on human/product preference and were not answered in Step 1 (use `ask_question` when available; put the repo-tailored recommendation first). If the user picks custom/other, restate your understanding before implementing.
 
-## 5. 验证
+**Completion standard**: User confirms the blueprint and 1–3 forks (or overrides any baseline item), producing a concise Decision Record table.
 
-| 改动 | 至少要跑 |
-|---|---|
-| workflow 或 composite action | `actionlint`（无法本地安装时说明，等 CI 跑） |
-| 发版配置（goreleaser、release-please） | `goreleaser check`、`goreleaser release --snapshot --clean`；release-please 用 `npx release-please release-pr --dry-run` |
-| 分支保护或仓库设置 | 用第 1 步的 `gh api` 命令重新读取，确认生效 |
-| 行为变化（缓存、路径过滤、并发） | 开一个试验 PR 观察实际运行情况，或说明需要用户观察哪一次运行 |
+## 4. Implementation & Invariants
 
-**完成标准**：交付时列出哪些检查实际跑过、哪些在等 CI、哪些需要用户在网页上确认。还在等 CI 的检查不算通过。
+Implement using [ARCHITECTURE.md](references/ARCHITECTURE.md) and [PATTERNS.md](references/PATTERNS.md). State explicitly and obtain agreement before breaking any invariant:
+
+- **Summary Gate**: Branch protection requires only one top-level gate job (e.g., `CI OK` / `CI Gate`) with `if: always()` evaluating every `needs` result explicitly (`skipped` allowed only for intentionally conditional jobs; never stuck pending). Large repos may aggregate via domain sub-gates (`Frontend`, `Backend`) into the single top-level gate.
+- **Single Source of Truth & Local Parity**: Language versions come from manifest/version files (`.nvmrc`, `go.mod`, `pyproject.toml`); tool versions and multi-step build/test commands live in `Makefile` / `scripts/` / `Taskfile` so developers can reproduce CI locally 1:1.
+- **Least Privilege, Supply-Chain Pinning & Bounds**: Top-level `permissions: contents: read`, job-level elevation only where needed, `persist-credentials: false`, every third-party Action pinned to a 40-char commit SHA with a `# vX.Y.Z` comment, and `timeout-minutes` on every job.
+- **Immutable Release & Draft-Verify-Publish**: When publishing build artifacts, check out by tag or commit SHA (never branch name), sign by digest, publish as draft → verify/smoke-test → promote, support idempotent retries, and run PR dry-runs via the exact same command minus sign/push.
+- **Safe Dynamic Matrix & Fork Isolation**: Guard dynamic matrices against empty arrays (`has_<suite> == 'true'`) and never run untrusted fork PRs on self-hosted runners or check out untrusted code inside `pull_request_target`.
+
+Follow the target repository's commit conventions (`AGENTS.md` / `CONTRIBUTING.md`). Use non-releasing commit types (`ci`, `chore`, `docs`) for CI-only changes.
+
+## 5. Verification & Final Delivery
+
+| Change | Minimum Required Check |
+| :--- | :--- |
+| Workflow or composite action | `actionlint` (if unavailable locally, state so and wait for CI) |
+| Release config (`goreleaser`, `release-please`) | JSON/schema validation + `goreleaser check` / `--snapshot --clean` or `release-please` dry-run |
+| Branch protection / ruleset / repo settings | Re-read via Step 1 `gh api` commands to verify live state |
+| Behavioral change (sharding, caching, path filter, concurrency) | Observe an actual PR or push run, or state which run the user should inspect |
+
+**Completion standard**: Every delivery MUST include:
+1. **Final Workflow DAG**: Left-to-right diagram for each created or modified workflow (filename, `on` triggers, job nodes, `needs` edges, conditional skips/matrices, and summary gate) in Mermaid `flowchart LR` and/or terminal-readable ASCII (see [PATTERNS.md](references/PATTERNS.md#final-workflow-dag-display)).
+2. **Verification Ledger**: Explicitly separate checks executed locally, checks verified on live CI, checks still pending CI (**pending ≠ passed**), and items requiring web UI confirmation.
