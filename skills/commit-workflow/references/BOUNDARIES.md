@@ -1,50 +1,44 @@
-# 原子性判据、职责边界与迁移拆分
+# Atomicity Criteria, Ownership Boundaries & Migration Ordering
 
-## 原子性判据
+## Atomicity Criteria
 
-一个提交只解决一个完整问题，同时满足以下条件：
+One commit solves one cohesive problem and satisfies all five checks:
 
-1. **自带完整证据**：带上该行为必需的测试、代码生成物与同步文档，不把「实现」和「对应测试」或「同步文档」强行拆成两笔提交。
-2. **不按技术层机械拆分**：不要为了拆分而把一个简单功能拆成「只加 model」「只加 service」「只加 handler」三笔各自无法独立验收的提交。
-3. **独立构建与可逆序回退**：每笔提交连同其前置提交都应可构建、可验证，按依赖逆序 `git revert` 后仍能正常工作。
-4. **中间状态须真实有效**：如果事后把一大坨改动拆成多笔提交且改变了依赖关系，必须补验原结果未覆盖的中间提交状态（例如 `git stash` 其余改动或用临时 worktree 验证），不能用最终工作区的绿灯替中间提交背书。
-5. **剥离顺手改动**：开发过程中顺手修的无关 bug、全局格式化或流程文档调整，必须拆到单独的提交，不夹带进业务提交。
+1. **Self-contained evidence**: Bundle the behavior's required tests, generated artifacts, and synced docs in the same commit rather than artificially separating implementation from its own tests or docs.
+2. **No mechanical layer splitting**: Do not split one small feature into non-verifiable slices like "add model", "add service", and "add handler" when none can be verified independently.
+3. **Buildable and revertible in reverse order**: Every commit together with its ancestors builds and passes checks; `git revert` in reverse dependency order leaves the repository valid.
+4. **Validated intermediate states**: When splitting a large working tree changes dependencies across commits, verify intermediate states not covered by the final tree (e.g. via `git stash push --keep-index` or a temporary worktree)—do not rely solely on the final tree's green run.
+5. **Separate drive-by changes**: Unrelated bug fixes, formatting sweeps, or workflow-doc updates discovered mid-task go into separate commits.
 
-## 通用职责边界模板
+## Generic Ownership Boundary Table
 
-按「提供方在先、消费方在后」组织跨边界改动。不同项目可据此定制自己的 `AGENTS.md` 边界表：
+Order cross-boundary commits **provider first, consumer second**. Adapt this table to the target repository's real directories in `AGENTS.md`:
 
-| 改动边界 | 如何拆分与排序 |
+| Boundary | Splitting & Ordering Rule |
 | :--- | :--- |
-| 后端 API / 协议 与 前端消费方 | 分开提交，接口/协议提供方在先，消费方在后。 |
-| 独立基础包 / 组件库 与 业务站点 | 包内实现、样式、导出清单、测试、fixture 与包文档合在一笔提交；业务接入另提，即使当前只有一个消费方。 |
-| 公共基础层（shared / core / entities）与 业务模块（feature） | 先提交可独立验收的公共能力或修复，再提交具体业务模块接入。 |
-| 业务模块私有行为 | 同一行为的逻辑、状态、UI 与测试一起提交；无关修复、格式化或流程规则另提。 |
-| 仓库脚手架 / CI / 规范文档 与 业务代码 | 基础设施或流程规则单独提交，不与业务功能混在一起。 |
+| Backend API / contract vs Frontend consumer | Commit separately, contract/API provider first. |
+| Standalone package / UI library vs App consumer | Commit package code, styles, exports, manifest, tests, fixtures, and package docs together; commit app integration separately even with a single consumer. |
+| Shared / core / entity layer vs Feature module | Commit independently verifiable shared capability or fix first, then feature adoption. |
+| Feature-private behavior | Keep components, hooks, state, and tests for one behavior in one commit; split unrelated fixes, formatting, or process rules. |
+| Repo scaffolding / CI / process docs vs Product code | Commit tooling, CI, and process rules separately from product changes. |
 
-## 依赖与破坏性迁移两步法
+## Expand-and-Contract Migration (Two-Step Rule)
 
-涉及跨模块迁移、接口重命名或替换旧实现时，默认采用「扩张 → 收缩（expand & contract）」两步提交：
+When relocating modules, renaming interfaces, or replacing legacy implementations:
 
-1. **第一笔（提供新实现，保持兼容）**：在目标位置提供完整实现、导出与测试，保留旧调用链不受破坏；验证新实现可独立工作后提交。
-2. **第二笔（切换并清理）**：将所有消费方切换到新实现，同时删除旧实现、旧导出与过期测试；验证整体通过后提交。
+1. **Commit 1 (Expand)**: Provide the complete new implementation, exports, and tests at the target location while keeping the legacy call chain intact. Verify the new unit independently and commit.
+2. **Commit 2 (Contract)**: Switch all callers to the new implementation and remove the old code, exports, and obsolete tests in the same commit. Verify end-to-end and commit.
 
-**例外处理**：如果破坏性接口变更确实无法按两步拆分（例如底层协议或核心签名必须同步切换），提交前必须列出：
-- 受影响的符号 / 接口列表；
-- 所有受影响的调用方；
-- 中间状态会失败的环节；
+**Exception**: If a breaking change cannot be split cleanly across two commits, list the impacted symbols, every caller, and the failing intermediate link for the user before committing so they can choose between a single coordinated commit or a transitional adapter.
 
-交给用户决定是合并为一笔大提交，还是引入过渡适配层。
+## Dirty Working Tree Splitting Checklist
 
-## 脏工作区拆提交操作清单
+When a working tree already contains mixed uncommitted edits:
 
-当工作区已经混杂了多类未提交改动时，按以下顺序拆解：
-
-1. **全景盘点**：执行 `git status --short` 与 `git diff --stat`，列出每个文件所属的问题域。
-2. **排出依赖拓扑**：按「基础设施/规则 → 公共能力/接口提供方 → 业务消费方 → 顺手清理」排序。
-3. **逐组精准暂存**：
-   - 整文件归属单一分组时：`git add <path1> <path2>`。
-   - 同一文件包含多个不相关改动时：用 `git add -p <path>` 按 hunk 精确选择，不交互环境可用 patch/暂存区精准控制。
-4. **验证当前暂存状态**：
-   - 如工作区还有未暂存改动可能干扰验证，先核对未暂存改动不会影响本次检查；有依赖风险时用 `git stash push --keep-index`（注意保留未跟踪文件决策）或在独立 worktree 验证暂存快照。
-5. **逐笔提交并复核**：提交后运行 `git show --stat HEAD` 确认没有漏带或多带文件，再进入下一组。
+1. **Inventory**: Run `git status --short` and `git diff --stat`; assign each file/hunk to a problem group.
+2. **Topological sort**: Order groups as `tooling/rules → shared/provider → consumer/feature → drive-by cleanup`.
+3. **Precision staging**:
+   - Single-purpose files: `git add <path1> <path2>`.
+   - Mixed-purpose files: stage specific hunks (`git add -p <path>` or targeted patch/index staging).
+4. **Verify the staged snapshot**: Ensure unstaged edits do not mask missing imports or broken links; when uncertain, verify against a clean index snapshot or temporary worktree.
+5. **Commit and audit**: Immediately run `git show --stat HEAD` to confirm no stray or missing files before moving to the next group.

@@ -1,32 +1,32 @@
-# 仓库 `AGENTS.md` 提交规范精简模板
+# Concise `AGENTS.md` Commit Workflow Snippet
 
-将下面这段模板放入目标仓库的 `AGENTS.md`，并把尖括号 `<...>` 替换为该仓库的真实信息。保持在 30 行左右，确保每次编码会话都能稳定常驻生效；更细的拆分技巧与示例交给 `commit-workflow` skill 按需加载。
+Paste this snippet into a target repository's `AGENTS.md` and replace `<...>` placeholders with the repository's real conventions. Keep it around 25–35 lines so it stays always-on in every session; leave detailed splitting checklists and examples to the `commit-workflow` skill.
 
 ```markdown
-## 提交流程规范
+## Commit Workflow
 
-有入库改动就本地提交，默认不推送。只读分析、答疑或评审不建分支、不制造空提交。
+Commit completed changes locally by default; do not push unless asked. Read-only analysis, Q&A, or reviews must not create branches or empty commits.
 
-### 节奏与验证
+### Cadence & Verification
 
-1. **动笔前定提交边界**：按下方「职责边界」排出依赖顺序，为当前这笔选定能证明它独立工作的最小检查。
-2. **检查通过就提交**：改动可独立回退、测试与同步文档已齐即本地提交；拿到提交号才算完成，不提交半成品。
-3. **按风险验证**：纯文档核对内容与引用；行为/接口改动跑覆盖风险的最小检查；输入未变时复用已有结果；全量构建/集成测试在依赖接通后或由 CI 跑一次。待 CI 执行的检查不算已通过。
-4. **精准暂存**：只暂存本项相关的路径或 hunk，保留用户与其他任务的改动。交付前可整理未共享的 WIP；重写已共享历史须先获授权。
+1. **Set boundaries before editing**: Order dependent changes provider-first per the table below and choose a minimal check proving the commit works on its own.
+2. **Commit once verified**: When a change is independently revertible with required tests and synced docs ready, commit locally. Do not commit half-finished work.
+3. **Verify by risk**: Pure docs need content/link/spec checks; behavioral/API changes need minimal risk-covering checks; reuse prior results when inputs are unchanged; run shared full builds/E2E once after integration or in CI. Pending CI checks do not count as passed.
+4. **Stage precisely**: Stage only paths/hunks for the current commit, preserving unrelated edits. Clean up unshared WIP commits before handoff; never rewrite shared history without approval.
 
-### 原子性与职责边界
+### Atomicity & Ownership Boundaries
 
-一个提交解决一个问题，带上必需的测试、生成物与同步文档，不按技术层机械拆分；每笔提交连同前置提交均可构建、可验证、可按依赖逆序回退。
+One commit solves one problem together with its required tests, generated artifacts, and synced docs. Every commit and its ancestors must build, pass checks, and revert cleanly in reverse order.
 
-| 改动边界 | 如何提交 |
-| --- | --- |
-| `<接口/底层包提供方>` 与 `<上层消费方>` | 分开提交，提供方在先。 |
-| `<公共基础层>` 与 `<业务模块>` | 先提交可独立验收的公共能力，再提交业务接入。 |
-| 单一功能改动 vs 无关修复/格式化/流程规则 | 同一行为的实现、测试与文档一起提交；无关改动另提。 |
+| Boundary | Commit Rule |
+| :--- | :--- |
+| `<Provider package / API>` vs `<Consumer app>` | Commit separately, provider first. |
+| `<Shared / core layer>` vs `<Feature module>` | Commit verifiable shared changes first, then feature integration. |
+| Single feature behavior vs drive-by fixes/formatting/rules | Keep one behavior's code, tests, and docs together; split unrelated edits. |
 
-迁移先在目标位置提供完整实现并保留旧链，再切换消费方并删除旧实现；破坏性改动无法拆分时先列出影响面请用户决定。
+For migrations, add the complete new implementation while keeping old call paths first, then switch all callers and remove legacy code in the follow-up commit. Ask the user before landing unsplittable breaking changes.
 
-### 提交信息
+### Commit Messages
 
-使用 `<中文 / 英文>` Conventional Commits：`<type>(<scope>): <subject>`。scope 取最小改动单元；标题简洁祈使，不用 `+`、`、` 堆砌独立要点；正文用 bullet 列改动事实。纯文档或流程规则用 `docs`，仅改 CI 用 `ci`，不用发版型 type。
+Use `<English / Chinese>` Conventional Commits: `<type>(<scope>): <subject>`. Pick the narrowest scope, keep subjects concise and imperative (no piling unrelated items), and list factual changes in bullet points when helpful. Use `docs` / `ci` / `chore` for non-releasing changes.
 ```
