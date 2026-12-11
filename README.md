@@ -26,6 +26,7 @@ npx skills add VOD-Studio/skills --list
 
 | Skill | Description |
 | :--- | :--- |
+| [`cicd-design`](./skills/cicd-design/SKILL.md) | CI/CD 流水线的设计、体检与改造（分支保护、合并策略、自动发版、并发与失败排查）。 |
 | [`commit-workflow`](./skills/commit-workflow/SKILL.md) | Git 提交流程、原子提交拆分、提交信息规范与仓库 `AGENTS.md` 提交规则落地。 |
 
 ## Repository Structure
