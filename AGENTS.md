@@ -12,7 +12,8 @@ This repository hosts reusable Agent Skills following the [Agent Skills open spe
 1. **Naming**:
    - Directory name and frontmatter `name` MUST match exactly.
    - Use lowercase `kebab-case` (`^[a-z0-9]+(-[a-z0-9]+)*$`), max 64 characters.
-2. **Frontmatter**:
+2. **Frontmatter & Language**:
+   - Author all skills (`SKILL.md` and `references/`) in **English** so they stay portable and concise across agents and contributors.
    - Every `SKILL.md` must begin with YAML frontmatter containing at least `name` and `description`.
    - `description` must be non-empty, `<= 1024` characters, and clearly state **what** the skill does and **when** an agent should trigger it.
 3. **Progressive Disclosure**:
