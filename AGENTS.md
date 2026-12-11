@@ -23,6 +23,18 @@ This repository hosts reusable Agent Skills following the [Agent Skills open spe
    - Run `node scripts/validate-skills.mjs` before committing any skill change.
    - Update the **Available Skills** table in `README.md` whenever skills are added, renamed, or removed.
 
+## Commit Workflow
+
+Commit completed changes locally by default; do not push unless the user asks. Read-only analysis or review should not create branches or empty commits.
+
+- **Atomic boundaries**: One commit solves one coherent change — keep a skill's files (`skills/<skill-name>/...`) and its `README.md` Available Skills entry in the same commit. Separate repository tooling (`scripts/`, `.github/`), templates (`templates/`), and workflow docs (`AGENTS.md`) from individual skill additions.
+- **Verify before committing**: Run `node scripts/validate-skills.mjs` before committing any skill change; do not commit broken links or invalid frontmatter. Stage only paths/hunks belonging to the current commit.
+- **Commit messages**: Use Chinese Conventional Commits `<type>(<scope>): <subject>` (imperative, concise within ~50 Chinese chars, no piling unrelated changes with `+` / `、`; list factual changes in bullet body when helpful).
+  - Adding/updating a skill: `feat(<skill-name>): ...` or `fix(<skill-name>): ...`
+  - Repo docs/rules: `docs(agents): ...` / `docs(readme): ...`
+  - Tooling or CI: `chore(scripts): ...` / `ci: ...`
+- For detailed splitting rules, migration ordering, and WIP cleanup, see [`skills/commit-workflow/SKILL.md`](skills/commit-workflow/SKILL.md).
+
 ## Quick Commands
 
 ```bash
