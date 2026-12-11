@@ -26,7 +26,7 @@ npx skills add VOD-Studio/skills --list
 
 | Skill | Description |
 | :--- | :--- |
-| *(none yet)* | Run `./scripts/new-skill.sh <skill-name>` to add the first skill. |
+| [`commit-workflow`](./skills/commit-workflow/SKILL.md) | Git 提交流程、原子提交拆分、提交信息规范与仓库 `AGENTS.md` 提交规则落地。 |
 
 ## Repository Structure
 
