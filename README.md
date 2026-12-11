@@ -26,7 +26,7 @@ npx skills add VOD-Studio/skills --list
 
 | Skill | Description |
 | :--- | :--- |
-| [`cicd-design`](./skills/cicd-design/SKILL.md) | Design, audit, optimize, and refactor CI/CD pipelines (security checks, critical-path tuning, sharding, reuse, branch protection, and release automation). |
+| [`cicd-design`](./skills/cicd-design/SKILL.md) | Platform-agnostic CI/CD design, auditing, performance tuning, and refactoring across GitHub Actions, GitLab CI, Gitee Go, Forgejo/Gitea, and generic pipelines. |
 | [`commit-workflow`](./skills/commit-workflow/SKILL.md) | Git commit workflow, atomic commit splitting, Conventional Commits authoring, WIP cleanup, and repository `AGENTS.md` setup. |
 
 ## Repository Structure

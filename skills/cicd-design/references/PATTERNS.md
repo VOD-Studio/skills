@@ -1,6 +1,8 @@
-# Implementation Patterns (GitHub Actions)
+# GitHub Actions Implementation Patterns & DAG Display
 
-All snippets are skeletons. In real workflows, **pin every third-party Action to a 40-char commit SHA with a version comment** (`uses: actions/checkout@<40-char-sha> # v7.0.1`), set top-level `permissions: contents: read`, and add `timeout-minutes` to every job.
+This file provides concrete **GitHub Actions** skeletons (also largely reusable on Forgejo/Gitea Actions). For **GitLab CI**, **Gitee Go**, **Forgejo/Gitea caveats**, and **other CI platforms**, see [PLATFORMS.md](PLATFORMS.md).
+
+In real workflows, always **pin every third-party Action to a 40-char commit SHA with a version comment** (`uses: actions/checkout@<40-char-sha> # v7.0.1`), set top-level `permissions: contents: read`, and set `timeout-minutes` on every job.
 
 ## 1. Summary Gate (`CI OK`) & Hierarchical Domain Gates
 
@@ -19,7 +21,7 @@ Branch protection requires only the single top-level gate job.
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo "$NEEDS" | jq -r 'to_entries[] | "- **\(.key)**: \(.value.result)"' >> "$GITHUB_STEP_SUMMARY"
+          echo "$NEEDS" | jq -r 'to_entries[] | "- **\(.key)**: `\(.value.result)`"' >> "$GITHUB_STEP_SUMMARY"
           # Only intentionally conditional jobs may be skipped; all others must succeed
           echo "$NEEDS" | jq -e '
             .changes.result == "success"
@@ -159,11 +161,12 @@ When enabling GitHub Merge Queue, add `merge_group:` under `on:` in the CI workf
 
 ## 7. Release Please: Pre-Major SemVer + Bot PR CI Dispatch (S11)
 
-`release-please-config.json` (1.0 pre-major downgrade; set `"draft": true` + `"force-tag-creation": true` when uploading/verifying build artifacts):
+`release-please-config.json` (for brand-new `0.x` repos, **always set `"initial-version": "0.1.0"`**—otherwise `release-please` defaults to `1.0.0` on the very first release; add `"draft": true` + `"force-tag-creation": true` when uploading/verifying build artifacts):
 
 ```json
 {
   "release-type": "simple",
+  "initial-version": "0.1.0",
   "versioning": "default",
   "bump-minor-pre-major": true,
   "bump-patch-for-minor-pre-major": true,
@@ -233,7 +236,7 @@ For multi-arch image PR dry-runs (`S9`), attach a `registry:2` service container
 
 ## Final Workflow DAG Display
 
-Always render the resulting pipeline topology left-to-right (mirroring GitHub Actions' graph view) in both Step 3 proposals (**Before → After** for existing repos) and Step 5 deliveries. Include workflow filename, `on` triggers, parallel jobs, conditional skips, dynamic matrices, and gate(s). Provide Mermaid `flowchart LR` (and/or compact ASCII when the user is in a plain-text terminal):
+Always render the resulting pipeline topology left-to-right (mirroring GitHub Actions' / GitLab's DAG graph view) in both Step 3 proposals (**Before → After** for existing repos) and Step 5 deliveries. Include pipeline filename, triggers, parallel jobs, conditional skips, dynamic matrices/child pipelines, and gate(s). Provide Mermaid `flowchart LR` (and/or compact ASCII when the user is in a plain-text terminal):
 
 ```mermaid
 flowchart LR
@@ -260,6 +263,6 @@ flowchart LR
 Compact ASCII fallback for terminal-only views:
 
 ```text
-ci.yml [on: pull_request, push: main, workflow_dispatch]
+validate.yml [on: pull_request, push: main, workflow_dispatch]
   Validate Skills (Node .nvmrc) ──▶ CI OK [required]
 ```
