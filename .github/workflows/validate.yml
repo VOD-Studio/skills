@@ -32,6 +32,9 @@ jobs:
       - name: Validate skills
         run: node scripts/validate-skills.mjs
 
+      - name: Test skill tooling
+        run: node --test 'tests/**/*.test.mjs'
+
   ci-ok:
     name: CI OK
     if: always()
