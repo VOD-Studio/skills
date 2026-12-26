@@ -72,8 +72,8 @@ function parseFrontmatter(raw) {
   return { fields, body };
 }
 
-function validateRelativeLinks(skillDir, body) {
-  const errors = [];
+function validateRelativeLinks(sourceFile, body, errors) {
+  const sourceDir = path.dirname(sourceFile);
   // Strip fenced code blocks before scanning links
   const withoutCode = body.replace(/```[\s\S]*?```/g, "");
   const linkRegex = /\[[^\]]*\]\(([^)]+)\)/g;
@@ -93,13 +93,23 @@ function validateRelativeLinks(skillDir, body) {
       continue;
     }
 
-    const resolved = path.resolve(skillDir, targetPath);
+    const resolved = path.resolve(sourceDir, targetPath);
     if (!fs.existsSync(resolved)) {
-      errors.push(`Broken relative link in SKILL.md: '${rawTarget}'`);
+      const sourcePath = path.relative(ROOT_DIR, sourceFile).split(path.sep).join("/");
+      errors.push(`${sourcePath}: Broken relative link: '${rawTarget}'`);
     }
   }
+}
 
-  return errors;
+function validateReferenceLinks(dir, errors) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      validateReferenceLinks(file, errors);
+    } else if (entry.isFile() && entry.name.endsWith(".md")) {
+      validateRelativeLinks(file, fs.readFileSync(file, "utf8"), errors);
+    }
+  }
 }
 
 function main() {
@@ -138,6 +148,11 @@ function main() {
       errors.push(
         `skills/${dirName}: Directory name must be lowercase kebab-case and <= ${MAX_NAME_LENGTH} chars`
       );
+    }
+
+    const referencesDir = path.join(skillDir, "references");
+    if (fs.statSync(referencesDir, { throwIfNoEntry: false })?.isDirectory()) {
+      validateReferenceLinks(referencesDir, errors);
     }
 
     if (!fs.existsSync(skillFile)) {
@@ -192,9 +207,7 @@ function main() {
       errors.push(`skills/${dirName}/SKILL.md: Markdown instruction body cannot be empty`);
     }
 
-    for (const linkError of validateRelativeLinks(skillDir, body)) {
-      errors.push(`skills/${dirName}/SKILL.md: ${linkError}`);
-    }
+    validateRelativeLinks(skillFile, body, errors);
   }
 
   for (const warning of warnings) {
