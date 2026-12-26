@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1](https://github.com/VOD-Studio/skills/compare/v0.1.0...v0.1.1) (2026-12-26)
+
+
+### 新增
+
+* **cicd-design:** 按任务分流并减少例行确认 ([6f14d00](https://github.com/VOD-Studio/skills/commit/6f14d00c2c34e20734e7b0e224cdb040245dce39))
+* **cicd-design:** 按任务分流并取消例行确认 ([efcac86](https://github.com/VOD-Studio/skills/commit/efcac865c5eb7fd56526f6b855ffcf8ac54eb0ad))
+
 ## 0.1.0 (2026-12-11)
 
 
