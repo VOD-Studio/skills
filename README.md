@@ -26,7 +26,7 @@ npx skills add VOD-Studio/skills --list
 
 | Skill | Description |
 | :--- | :--- |
-| [`cicd-design`](./skills/cicd-design/SKILL.md) | Platform-agnostic CI/CD design, auditing, performance tuning, and refactoring across GitHub Actions, GitLab CI, Gitee Go, Forgejo/Gitea, and generic pipelines. |
+| [`cicd-design`](./skills/cicd-design/SKILL.md) | Design, debug, audit, optimize, or refactor CI/CD across GitHub Actions, GitLab CI, Gitee Go, Forgejo/Gitea, and other engines. Diagnose failed checks, release issues, and deployment drift without a routine questionnaire. |
 | [`commit-workflow`](./skills/commit-workflow/SKILL.md) | Git commit workflow, atomic commit splitting, Conventional Commits authoring, WIP cleanup, and repository `AGENTS.md` setup. |
 
 ## Repository Structure
